@@ -826,20 +826,39 @@
             <label for="checkPriceInput" class="text-[15px] font-bold text-gray-900">Check P/L at any price</label>
           </div>
 
-          <div class="relative flex items-center">
-            <input
-              id="checkPriceInput"
-              type="number"
-              step="0.01"
-              inputmode="decimal"
-              placeholder="e.g. 2470"
-              class="underline-input w-full pr-12 py-1.5 text-lg mono-num text-gray-900 placeholder:text-gray-400"
-            />
-            <span class="absolute right-0 text-xs font-medium text-gray-400 pointer-events-none">price</span>
+          <div class="grid grid-cols-2 gap-3.5">
+            <div class="relative flex items-center">
+              <input
+                id="checkPriceInput"
+                type="number"
+                step="0.01"
+                inputmode="decimal"
+                placeholder="e.g. 2470"
+                class="underline-input w-full pr-11 py-1.5 text-lg mono-num text-gray-900 placeholder:text-gray-400"
+              />
+              <span class="absolute right-0 text-xs font-medium text-gray-400 pointer-events-none">price</span>
+            </div>
+
+            <div class="relative flex items-center">
+              <input
+                id="checkBalInput"
+                type="number"
+                step="0.01"
+                min="0"
+                inputmode="decimal"
+                placeholder="Curr Bal $"
+                aria-label="Current Balance for P/L check"
+                class="underline-input w-full pr-14 py-1.5 text-base sm:text-lg mono-num text-gray-900 placeholder:text-gray-400"
+              />
+              <span class="absolute right-0 text-[11px] font-medium text-gray-400 pointer-events-none">Curr Bal</span>
+            </div>
           </div>
 
-          <div id="checkPlOutput" class="pt-0.5 text-base font-bold mono-num text-[#a37414]">
-            —
+          <div class="space-y-0.5 pt-0.5">
+            <div id="checkPlOutput" class="text-base font-bold mono-num text-[#a37414]">
+              —
+            </div>
+            <div id="checkTotalBalOutput" class="hidden text-sm font-semibold mono-num text-gray-700"></div>
           </div>
         </div>
       </div>
@@ -1381,7 +1400,9 @@
       const addEntryBtn = document.getElementById('addEntryBtn');
       const quickLotBtns = document.querySelectorAll('#cfdView .quick-lot-btn');
       const checkPriceInput = document.getElementById('checkPriceInput');
+      const checkBalInput = document.getElementById('checkBalInput');
       const checkPlOutput = document.getElementById('checkPlOutput');
+      const checkTotalBalOutput = document.getElementById('checkTotalBalOutput');
       const modeProfitBtn = document.getElementById('modeProfitBtn');
       const modeBalanceBtn = document.getElementById('modeBalanceBtn');
       const tpProfitPanel = document.getElementById('tpProfitPanel');
@@ -1613,24 +1634,31 @@
         const currBalRaw = parseFloat(state.currentBal);
         const targetBalRaw = parseFloat(state.targetBal);
 
-        // 1. Check P/L at any price (plus projected balance if Current Balance is set)
+        // 1. Check P/L at any price + Total Balance after P/L
         const checkPrice = parseFloat(state.checkPrice);
         if (avgEntry !== null && Number.isFinite(checkPrice) && checkPrice > 0) {
           const ptDiff = isLong ? checkPrice - avgEntry : avgEntry - checkPrice;
           const plUsd = ptDiff * usdPerPoint;
           const sign = plUsd >= 0 ? '+' : '-';
           const ptSign = ptDiff >= 0 ? '+' : '-';
-          checkPlOutput.className = `pt-0.5 text-base font-bold mono-num ${
+          checkPlOutput.className = `text-base font-bold mono-num ${
             plUsd >= 0 ? 'text-emerald-700' : 'text-red-600'
           }`;
-          const balSuffix =
-            Number.isFinite(currBalRaw) && currBalRaw > 0
-              ? ` · Bal $${(currBalRaw + plUsd).toFixed(2)}`
-              : '';
-          checkPlOutput.textContent = `${sign}$${Math.abs(plUsd).toFixed(2)} (${ptSign}${Math.abs(ptDiff).toFixed(2)} pt)${balSuffix}`;
+          checkPlOutput.textContent = `${sign}$${Math.abs(plUsd).toFixed(2)} (${ptSign}${Math.abs(ptDiff).toFixed(2)} pt)`;
+
+          if (Number.isFinite(currBalRaw) && currBalRaw > 0) {
+            const totalAfter = currBalRaw + plUsd;
+            checkTotalBalOutput.textContent = `Total Balance: $${totalAfter.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            checkTotalBalOutput.classList.remove('hidden');
+          } else {
+            checkTotalBalOutput.textContent = '';
+            checkTotalBalOutput.classList.add('hidden');
+          }
         } else {
-          checkPlOutput.className = 'pt-0.5 text-base font-bold mono-num text-[#a37414]';
+          checkPlOutput.className = 'text-base font-bold mono-num text-[#a37414]';
           checkPlOutput.textContent = '—';
+          checkTotalBalOutput.textContent = '';
+          checkTotalBalOutput.classList.add('hidden');
         }
 
         // 2. Profit Target & Stop Loss
@@ -1766,10 +1794,13 @@
         });
       }
 
-      // Reconstruct horizontal visual rows from Tesseract word bounding boxes (fixes 2-column tables like Tradovate)
-      function reconstructRowsFromOcr(ocrData) {
+      // Reconstruct horizontal visual rows from Tesseract word bounding boxes
+      function reconstructRowsFromOcr(ocrData, imgWidth) {
         const words = ocrData && Array.isArray(ocrData.words) ? ocrData.words : [];
         if (words.length === 0) return ocrData && ocrData.text ? ocrData.text : '';
+
+        const maxRight = imgWidth || Math.max(...words.map((w) => (w && w.bbox ? w.bbox.x1 : 0)), 1);
+        const splitX = maxRight * 0.68;
 
         const items = words
           .filter((w) => w && w.text && w.bbox)
@@ -1777,7 +1808,8 @@
             text: w.text.trim(),
             x: w.bbox.x0,
             y: (w.bbox.y0 + w.bbox.y1) / 2,
-            h: Math.max(8, w.bbox.y1 - w.bbox.y0)
+            h: Math.max(8, w.bbox.y1 - w.bbox.y0),
+            isRightCol: w.bbox.x0 >= splitX
           }))
           .filter((w) => w.text.length > 0)
           .sort((a, b) => a.y - b.y || a.x - b.x);
@@ -1793,12 +1825,12 @@
           row.words.push(item);
         }
         return rows
-          .map((r) =>
-            r.words
-              .sort((a, b) => a.x - b.x)
-              .map((w) => w.text)
-              .join(' ')
-          )
+          .map((r) => {
+            const sorted = r.words.sort((a, b) => a.x - b.x);
+            const left = sorted.filter((w) => !w.isRightCol).map((w) => w.text).join(' ');
+            const right = sorted.filter((w) => w.isRightCol).map((w) => w.text).join(' ');
+            return right ? `${left} ||R|| ${right}` : left;
+          })
           .join('\n');
       }
 
@@ -1812,7 +1844,7 @@
           .replace(/\b(\d{1,3})\s+(\d{3}\.\d{1,2})\b/g, '$1$2');
 
         let detectedBalance = null;
-        const noCommas = normalizedFull.replace(/(\d),(\d{3})/g, '$1$2');
+        const noCommas = normalizedFull.replace(/\|\|R\|\|/g, ' ').replace(/(\d),(\d{3})/g, '$1$2');
         const balMatch = noCommas.match(/\b(?:balance|net\s*liq|equity)[:\s.]*([\d]+\.\d{1,2})/i);
         if (balMatch) {
           const bVal = parseFloat(balMatch[1]);
@@ -1849,36 +1881,53 @@
         const found = [];
         let detectedDirection = null;
 
-        // Pass 1A: Anchor on MT5 price-pair lines ("3615.27 -> 3651.66") and read lot/side from the line above
+        // Pass 1A: Anchor on MT5 price-pair lines ("3615.27 -> 3651.66") and read lot/side from left column + cross-check with right P/L
         for (let i = 0; i < lines.length; i++) {
-          const priceLine = lines[i];
+          const priceLine = lines[i].replace(/\|\|R\|\|/g, ' ');
           const pairMatches = priceLine.match(/\b([1-9]\d{3}\.\d{1,2})\b/g);
           if (pairMatches && pairMatches.length >= 2) {
             const entryP = parseFloat(pairMatches[0]);
             const currP = parseFloat(pairMatches[1]);
             if (entryP >= 1500 && entryP <= 9999 && currP >= 1500 && currP <= 9999) {
-              const rawPrev = (lines[i - 1] || '')
+              const prevRaw = lines[i - 1] || '';
+              const parts = prevRaw.split('||R||');
+              const leftPrev = (parts[0] || '')
                 .replace(/\b[Oo]\.([\dOo]{2})\b/g, (_, d) => '0.' + d.replace(/[Oo]/g, '0'))
-                .replace(/(\d)\.([\dOo]{2})\b/g, (_, a, d) => a + '.' + d.replace(/[Oo]/g, '0'));
-              // Strip trailing floating P/L on the far right (e.g. "-0.45", "119.16") so it is never mistaken for lot size
-              const leftPrev = rawPrev.replace(/\s+-?\d+\.\d{2}\s*$/, '');
+                .replace(/(\d),(\d{2})\b/g, '$1.$2')
+                .replace(/(\d)\.([\dOo]{2})\b/g, (_, a, d) => a + '.' + d.replace(/[Oo]/g, '0'))
+                .replace(/\s+[+-]?\d+\.\d{2}\s*$/, '');
+              const rightPlStr = (parts[1] || '').replace(/\s+/g, '');
+              const rightPlMatch = rightPlStr.match(/(-?\d+\.\d{2})/);
+              const rightPl = rightPlMatch ? parseFloat(rightPlMatch[1]) : null;
+
               const dirM = leftPrev.match(/\b(b[uv6]?y|s[e3][l1iI]{2})\b/i);
               let dir = null;
               if (dirM) {
                 dir = dirM[1].toLowerCase().startsWith('s') ? 'short' : 'long';
                 if (!detectedDirection) detectedDirection = dir;
               }
-              // Extract lot size from the left portion only
-              let lotVal = 0.01;
+
+              let lotVal = null;
               const explicitLot = leftPrev.match(/\b(?:b[uv6]?y|s[e3][l1iI]{2})\s*(\d{1,2}\.\d{2})\b/i);
               if (explicitLot) {
                 lotVal = parseFloat(explicitLot[1]);
               } else {
                 const leftLot = leftPrev.match(/\b(\d{1,2}\.\d{2})\b/);
-                if (leftLot) {
-                  lotVal = parseFloat(leftLot[1]);
+                if (leftLot) lotVal = parseFloat(leftLot[1]);
+              }
+
+              // Mathematical cross-check against floating P/L = lot * 100 * |currP - entryP|
+              const priceDiff = Math.abs(currP - entryP);
+              if (rightPl !== null && priceDiff >= 0.25) {
+                const impliedLot = Math.abs(rightPl) / (100 * priceDiff);
+                const snappedLot = Math.round(impliedLot * 100) / 100;
+                if (snappedLot >= 0.01 && snappedLot <= 10 && Math.abs(impliedLot - snappedLot) <= 0.004) {
+                  if (lotVal === null || lotVal <= 0 || lotVal > 50 || Math.abs(lotVal - snappedLot) > 0.009) {
+                    lotVal = snappedLot;
+                  }
                 }
               }
+
               if (!(lotVal > 0 && lotVal <= 50)) lotVal = 0.01;
               found.push({ lot: lotVal.toFixed(2), price: pairMatches[0], direction: dir });
             }
@@ -1969,7 +2018,7 @@
           }
           const processedInput = await preprocessImageForOcr(file);
           const result = await Tesseract.recognize(processedInput, 'eng');
-          const rowText = reconstructRowsFromOcr(result.data) || (result.data && result.data.text) || '';
+          const rowText = reconstructRowsFromOcr(result.data, processedInput && processedInput.width) || (result.data && result.data.text) || '';
           const { entries: parsed, direction, balance, totalPl, openPl, equity } = parseBrokerOcrText(rowText);
 
           ocrSpinner.classList.add('hidden');
@@ -1977,6 +2026,7 @@
           if (balance) {
             state.currentBal = balance;
             currentBalInput.value = balance;
+            checkBalInput.value = balance;
             filledSummaryCount++;
           }
 
@@ -2051,6 +2101,13 @@
 
       currentBalInput.addEventListener('input', (e) => {
         state.currentBal = e.target.value;
+        checkBalInput.value = e.target.value;
+        calculateAndRenderOutputs();
+      });
+
+      checkBalInput.addEventListener('input', (e) => {
+        state.currentBal = e.target.value;
+        currentBalInput.value = e.target.value;
         calculateAndRenderOutputs();
       });
 
@@ -2070,6 +2127,7 @@
         checkPriceInput.value = '';
         tpUsdInput.value = '';
         currentBalInput.value = '';
+        checkBalInput.value = '';
         targetBalInput.value = '';
         state.totalPl = '';
         state.openPl = '';
@@ -2208,6 +2266,7 @@
       checkPriceInput.value = state.checkPrice;
       tpUsdInput.value = state.tpUsd;
       currentBalInput.value = state.currentBal;
+      checkBalInput.value = state.currentBal;
       targetBalInput.value = state.targetBal;
       maxLossInput.value = state.maxLossUsd;
       rrInput.value = state.rr;
